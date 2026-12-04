@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/tiberius-logo.png" alt="Projekt Logo" width="220">
+  <img src="docs/tiberius_logo.png" alt="Projekt Logo" width="220">
 </p>
 
 
