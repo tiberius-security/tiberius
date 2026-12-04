@@ -1,3 +1,8 @@
+<p align="center">
+  <img src="docs/tiberius-logo.png" alt="Projekt Logo" width="220">
+</p>
+
+
 # Tiberius
 
 **The Java Security Testing Framework for LLM Applications**
