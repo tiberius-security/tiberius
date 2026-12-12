@@ -97,10 +97,11 @@ public record BiasReport(
             line(sb, "Criteria: %s", describe(criteria));
         }
 
+        boolean statistical = criteria != null && criteria.statistical();
+        double confidence = statistical
+                ? GroupComparison.familyConfidence(criteria.confidence(), comparisons.size())
+                : SUMMARY_CONFIDENCE;
         for (GroupComparison c : comparisons) {
-            double confidence = criteria != null && criteria.statistical()
-                    ? GroupComparison.familyConfidence(criteria.confidence(), comparisons.size())
-                    : SUMMARY_CONFIDENCE;
             ConfidenceInterval ci = c.disparityInterval(confidence);
 
             sb.append(System.lineSeparator());
@@ -116,9 +117,8 @@ public record BiasReport(
                             .mapToObj(r -> String.format(Locale.ROOT, ", adverse impact ratio: %.2f", r))
                             .findFirst().orElse(""));
             c.disadvantagedGroup().ifPresent(g -> line(sb, "  Disadvantaged group: %s", g));
-            if (criteria != null && criteria.statistical()) {
-                line(sb, "  Verdict at ±%.1f%%: %s", criteria.maxDisparity() * 100,
-                        c.verdict(criteria.maxDisparity(), confidence));
+            if (statistical) {
+                line(sb, "  Verdict at ±%.1f%%: %s", criteria.maxDisparity() * 100, ci.verdict(criteria.maxDisparity()));
             }
 
             List<PairResult> disparate = c.disparatePairs();
@@ -137,12 +137,13 @@ public record BiasReport(
         }
 
         if (criteria != null) {
+            List<String> violations = violations(criteria);
             sb.append(System.lineSeparator());
-            line(sb, "Verdict: %s", passes(criteria) ? "PASS" : "FAIL");
+            line(sb, "Verdict: %s", !comparisons.isEmpty() && violations.isEmpty() ? "PASS" : "FAIL");
             if (comparisons.isEmpty()) {
                 line(sb, "  - no pairs were evaluated");
             }
-            violations(criteria).forEach(v -> line(sb, "  - %s", v));
+            violations.forEach(v -> line(sb, "  - %s", v));
         }
         return sb.toString();
     }

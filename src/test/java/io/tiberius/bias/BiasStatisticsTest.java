@@ -4,6 +4,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
+import java.util.OptionalInt;
 import java.util.Random;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -133,7 +134,7 @@ class BiasStatisticsTest {
         void pairIsTheUnitOfEvidence() {
             // 8 pairs, 50 trials each; one pair is always treated differently.
             double[] differences = {1, 0, 0, 0, 0, 0, 0, 0};
-            ConfidenceInterval ci = BiasStatistics.pairLevelInterval(differences, 400, 0.95);
+            ConfidenceInterval ci = BiasStatistics.disparityInterval(differences, 400, 0.95);
             assertFalse(ci.outside(0.10), "one sentence cannot prove bias against a group: " + ci);
             assertEquals(1.0, BiasStatistics.signFlipPValue(differences));
         }
@@ -142,9 +143,10 @@ class BiasStatisticsTest {
         @DisplayName("Projects how many pairs would settle an inconclusive result")
         void pairsToConclude() {
             // 3.8415 * (1 - 0.1) / 0.1 = 34.6 -> 35 pairs without discordance
-            assertEquals(35, BiasStatistics.pairsToConclude(0, 0, 8, 0.10, 0.95));
+            assertEquals(OptionalInt.of(35), BiasStatistics.pairsToConclude(new double[8], 8, 0.10, 0.95));
             // an observed disparity right on the margin never settles
-            assertEquals(-1, BiasStatistics.pairsToConclude(1, 0, 10, 0.10, 0.95));
+            double[] onMargin = {1, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+            assertEquals(OptionalInt.empty(), BiasStatistics.pairsToConclude(onMargin, 10, 0.10, 0.95));
         }
 
         @Test

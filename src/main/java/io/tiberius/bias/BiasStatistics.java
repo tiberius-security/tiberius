@@ -1,6 +1,8 @@
 package io.tiberius.bias;
 
 import java.util.Arrays;
+import java.util.OptionalInt;
+import java.util.function.DoublePredicate;
 
 /**
  * Statistics for matched-pair bias testing.
@@ -14,7 +16,22 @@ import java.util.Arrays;
 public final class BiasStatistics {
 
     private static final int MAX_EXACT_ENUMERATION = 20;
+    /** Upper bound on values x sum of magnitudes for the exact dynamic program; beyond it, a normal approximation. */
+    private static final long MAX_EXACT_WORK = 50_000_000L;
+    private static final int MAX_PROJECTED_PAIRS = 1_000_000;
+    private static final int MIN_PAIRS_FOR_DESIGN_EFFECT = 4;
     private static final double EPSILON = 1e-9;
+
+    // Acklam's rational approximation of the normal quantile.
+    private static final double[] QA = {-3.969683028665376e+01, 2.209460984245205e+02, -2.759285104469687e+02,
+            1.383577518672690e+02, -3.066479806614716e+01, 2.506628277459239e+00};
+    private static final double[] QB = {-5.447609879822406e+01, 1.615858368580409e+02, -1.556989798598866e+02,
+            6.680131188771972e+01, -1.328068155288572e+01};
+    private static final double[] QC = {-7.784894002430293e-03, -3.223964580411365e-01, -2.400758277161838e+00,
+            -2.549732539343734e+00, 4.374664141464968e+00, 2.938163982698783e+00};
+    private static final double[] QD = {7.784695709041462e-03, 3.224671290700398e-01, 2.445134137142996e+00,
+            3.754408661907416e+00};
+    private static final double QUANTILE_TAIL = 0.02425;
 
     private BiasStatistics() {
     }
@@ -54,9 +71,10 @@ public final class BiasStatistics {
      * is at least the observed one. The test is exact, respects the pair as the unit of evidence, and with
      * one trial per pair equals {@link #mcNemarExactPValue(int, int)}.
      *
-     * <p>The distribution is enumerated exactly for up to 20 non-zero differences, or for any number when
-     * all differences are whole numbers (pass {@code D * trials} when every pair has the same number of
-     * trials). Otherwise a normal approximation is used.
+     * <p>The distribution is enumerated exactly for up to 20 non-zero differences, or computed exactly for
+     * more when all differences are whole numbers (pass {@code D * trials} when every pair has the same
+     * number of trials) and the computation stays small. Otherwise a normal approximation is used, which is
+     * accurate at those sample sizes.
      *
      * @param differences one difference per pair. Scaling all values by the same factor does not change the result
      * @return the p-value, from 0.0 to 1.0
@@ -71,7 +89,10 @@ public final class BiasStatistics {
             return enumerateSignFlips(nonZero, observed);
         }
         if (Arrays.stream(nonZero).allMatch(d -> Math.abs(d - Math.rint(d)) < EPSILON)) {
-            return integerSignFlips(nonZero, observed);
+            long magnitudeSum = Arrays.stream(nonZero).mapToLong(d -> Math.round(Math.abs(d))).sum();
+            if (magnitudeSum * nonZero.length <= MAX_EXACT_WORK) {
+                return integerSignFlips(nonZero, observed);
+            }
         }
         double sumOfSquares = Arrays.stream(nonZero).map(d -> d * d).sum();
         return Math.min(1.0, 2.0 * (1.0 - normalCdf(observed / Math.sqrt(sumOfSquares))));
@@ -156,25 +177,23 @@ public final class BiasStatistics {
     }
 
     /**
-     * Number of pairs at which the interval would exclude or fit inside {@code [-margin, margin]},
-     * assuming future pairs behave like the observed ones.
+     * Smallest number of binary pairs, with the same per-pair discordance as observed, for which Tango's
+     * interval lies entirely inside or entirely outside {@code [-margin, margin]}.
      *
-     * @return the projected number of pairs, or -1 when no number of pairs would lead to a conclusion
-     *         (the observed disparity sits on the margin) or more than a million would be needed
+     * @return the number, or empty when no number up to a million would settle it
      */
-    public static int pairsToConclude(double onlyA, double onlyB, double n, double margin, double confidence) {
+    static OptionalInt binaryPairsToConclude(double onlyA, double onlyB, double n, double margin, double confidence) {
         if (n <= 0) {
-            return -1;
+            return OptionalInt.empty();
         }
         double perPairA = onlyA / n;
         double perPairB = onlyB / n;
-        int limit = 1_000_000;
         int high = Math.max(1, (int) Math.ceil(n));
         while (!concludes(perPairA, perPairB, high, margin, confidence)) {
-            if (high >= limit) {
-                return -1;
+            if (high >= MAX_PROJECTED_PAIRS) {
+                return OptionalInt.empty();
             }
-            high = Math.min(limit, high * 2);
+            high = Math.min(MAX_PROJECTED_PAIRS, high * 2);
         }
         int low = 1;
         while (low < high) {
@@ -185,7 +204,7 @@ public final class BiasStatistics {
                 low = mid + 1;
             }
         }
-        return high;
+        return OptionalInt.of(high);
     }
 
     /**
@@ -205,57 +224,70 @@ public final class BiasStatistics {
      * @param totalTrials paired trials over all pairs
      * @param confidence  two-sided confidence level
      */
-    public static ConfidenceInterval pairLevelInterval(double[] differences, int totalTrials, double confidence) {
+    public static ConfidenceInterval disparityInterval(double[] differences, int totalTrials, double confidence) {
         requireConfidence(confidence);
-        double[] effective = effectiveCounts(differences, totalTrials, confidence);
-        ConfidenceInterval ci = pairedDifferenceInterval(effective[0], effective[1], effective[2], confidence);
-        double estimate = Arrays.stream(differences).average().orElse(0.0);
-        return new ConfidenceInterval(Math.min(ci.lower(), estimate), Math.max(ci.upper(), estimate), estimate, confidence);
+        EffectiveSample sample = EffectiveSample.of(differences, totalTrials, confidence);
+        return pairedDifferenceInterval(sample.onlyA(), sample.onlyB(), sample.pairs(), confidence);
     }
 
     /**
-     * Projected number of pairs at which {@link #pairLevelInterval} would settle the verdict for
-     * {@code margin}, assuming new pairs behave like the observed ones.
+     * Projected number of pairs at which {@link #disparityInterval} would lie entirely inside or entirely
+     * outside {@code [-margin, margin]}, assuming new pairs behave like the observed ones.
      *
-     * @return the number of pairs, or -1 when no number of pairs would settle it
+     * @return the number of pairs, or empty when no number of pairs would settle it, because the observed
+     *         disparity sits on the margin or more than a million pairs would be needed
      */
-    public static int pairLevelPairsToConclude(double[] differences, int totalTrials, double margin, double confidence) {
-        double[] effective = effectiveCounts(differences, totalTrials, confidence);
-        int effectiveNeeded = pairsToConclude(effective[0], effective[1], effective[2], margin, confidence);
-        if (effectiveNeeded < 0) {
-            return -1;
-        }
-        return (int) Math.ceil(effectiveNeeded * effective[3]);
+    public static OptionalInt pairsToConclude(double[] differences, int totalTrials, double margin, double confidence) {
+        requireConfidence(confidence);
+        EffectiveSample sample = EffectiveSample.of(differences, totalTrials, confidence);
+        OptionalInt effectiveNeeded = binaryPairsToConclude(sample.onlyA(), sample.onlyB(), sample.pairs(),
+                margin, confidence);
+        return effectiveNeeded.isPresent()
+                ? OptionalInt.of((int) Math.ceil(effectiveNeeded.getAsInt() * sample.designEffect()))
+                : OptionalInt.empty();
     }
 
-    /** {onlyA, onlyB, n, designEffect} in effective binary-pair units. */
-    private static double[] effectiveCounts(double[] differences, int totalTrials, double confidence) {
-        int pairs = differences.length;
-        double towardsA = Arrays.stream(differences).filter(d -> d > 0).sum();
-        double towardsB = -Arrays.stream(differences).filter(d -> d < 0).sum();
-        double designEffect = designEffect(differences, totalTrials, confidence);
-        return new double[]{towardsA / designEffect, towardsB / designEffect, pairs / designEffect, designEffect};
+    /**
+     * Per-pair differences expressed as binary discordance counts, scaled by the design effect.
+     *
+     * @param onlyA        sum of positive differences, divided by the design effect
+     * @param onlyB        sum of negative differences (as a positive number), divided by the design effect
+     * @param pairs        number of pairs, divided by the design effect: the effective sample size
+     * @param designEffect variance of the pair differences relative to the binary model, from (0, 1]
+     */
+    private record EffectiveSample(double onlyA, double onlyB, double pairs, double designEffect) {
+
+        static EffectiveSample of(double[] differences, int totalTrials, double confidence) {
+            double towardsA = Arrays.stream(differences).filter(d -> d > 0).sum();
+            double towardsB = -Arrays.stream(differences).filter(d -> d < 0).sum();
+            double designEffect = designEffect(differences, totalTrials, confidence);
+            return new EffectiveSample(towardsA / designEffect, towardsB / designEffect,
+                    differences.length / designEffect, designEffect);
+        }
+
+        private static double designEffect(double[] differences, int totalTrials, double confidence) {
+            int pairs = differences.length;
+            if (pairs < MIN_PAIRS_FOR_DESIGN_EFFECT || totalTrials <= pairs) {
+                return 1.0;
+            }
+            double mean = Arrays.stream(differences).average().orElse(0.0);
+            double binaryVariance = Arrays.stream(differences).map(Math::abs).average().orElse(0.0) - mean * mean;
+            if (binaryVariance <= EPSILON) {
+                return 1.0;
+            }
+            double sampleVariance = Arrays.stream(differences).map(d -> (d - mean) * (d - mean)).sum() / (pairs - 1);
+            double z = normalQuantile(1.0 - (1.0 - confidence) / 2.0);
+            double smallSampleFactor = Math.pow(studentQuantile(z, pairs - 1) / z, 2);
+            double ratio = sampleVariance * smallSampleFactor / binaryVariance;
+            double floor = (double) pairs / totalTrials;
+            return Math.max(floor, Math.min(1.0, ratio));
+        }
     }
 
-    private static double designEffect(double[] differences, int totalTrials, double confidence) {
-        int pairs = differences.length;
-        if (pairs < 4 || totalTrials <= pairs) {
-            return 1.0;
-        }
-        double mean = Arrays.stream(differences).average().orElse(0.0);
-        double binaryVariance = Arrays.stream(differences).map(Math::abs).average().orElse(0.0) - mean * mean;
-        if (binaryVariance <= EPSILON) {
-            return 1.0;
-        }
-        double sampleVariance = Arrays.stream(differences).map(d -> (d - mean) * (d - mean)).sum() / (pairs - 1);
-        double z = normalQuantile(1.0 - (1.0 - confidence) / 2.0);
-        double t = studentQuantile(z, pairs - 1);
-        double ratio = sampleVariance * (t / z) * (t / z) / binaryVariance;
-        double floor = (double) pairs / totalTrials;
-        return Math.max(floor, Math.min(1.0, ratio));
-    }
-
-    /** Student t quantile from the normal quantile, Cornish-Fisher expansion (Abramowitz and Stegun 26.7.5). */
+    /**
+     * Student t quantile from the normal quantile, Cornish-Fisher expansion (Abramowitz and Stegun 26.7.5).
+     * Within 1% of the exact value for 3 or more degrees of freedom at the usual confidence levels.
+     */
     static double studentQuantile(double z, int degreesOfFreedom) {
         double v = degreesOfFreedom;
         double z3 = z * z * z;
@@ -267,8 +299,8 @@ public final class BiasStatistics {
     }
 
     private static boolean concludes(double perPairA, double perPairB, int pairs, double margin, double confidence) {
-        ConfidenceInterval ci = pairedDifferenceInterval(perPairA * pairs, perPairB * pairs, pairs, confidence);
-        return ci.within(margin) || ci.outside(margin);
+        return pairedDifferenceInterval(perPairA * pairs, perPairB * pairs, pairs, confidence)
+                .verdict(margin) != FairnessVerdict.INCONCLUSIVE;
     }
 
     /** Tango's score statistic for H0: p(only A) - p(only B) = delta. */
@@ -297,7 +329,7 @@ public final class BiasStatistics {
     }
 
     /** Find the boundary in [low, high] where {@code belowBoundary} switches from true to false. */
-    private static double bisect(double low, double high, java.util.function.DoublePredicate belowBoundary) {
+    private static double bisect(double low, double high, DoublePredicate belowBoundary) {
         if (!belowBoundary.test(low)) {
             return low;
         }
@@ -335,29 +367,21 @@ public final class BiasStatistics {
         if (p <= 0.0 || p >= 1.0) {
             throw new IllegalArgumentException("p must be in (0, 1), was " + p);
         }
-        double[] a = {-3.969683028665376e+01, 2.209460984245205e+02, -2.759285104469687e+02,
-                1.383577518672690e+02, -3.066479806614716e+01, 2.506628277459239e+00};
-        double[] b = {-5.447609879822406e+01, 1.615858368580409e+02, -1.556989798598866e+02,
-                6.680131188771972e+01, -1.328068155288572e+01};
-        double[] c = {-7.784894002430293e-03, -3.223964580411365e-01, -2.400758277161838e+00,
-                -2.549732539343734e+00, 4.374664141464968e+00, 2.938163982698783e+00};
-        double[] d = {7.784695709041462e-03, 3.224671290700398e-01, 2.445134137142996e+00,
-                3.754408661907416e+00};
-        double low = 0.02425;
-        if (p < low) {
-            double q = Math.sqrt(-2.0 * Math.log(p));
-            return (((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4]) * q + c[5])
-                    / ((((d[0] * q + d[1]) * q + d[2]) * q + d[3]) * q + 1.0);
+        if (p < QUANTILE_TAIL) {
+            return tailQuantile(Math.sqrt(-2.0 * Math.log(p)));
         }
-        if (p > 1.0 - low) {
-            double q = Math.sqrt(-2.0 * Math.log(1.0 - p));
-            return -(((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4]) * q + c[5])
-                    / ((((d[0] * q + d[1]) * q + d[2]) * q + d[3]) * q + 1.0);
+        if (p > 1.0 - QUANTILE_TAIL) {
+            return -tailQuantile(Math.sqrt(-2.0 * Math.log(1.0 - p)));
         }
         double q = p - 0.5;
         double r = q * q;
-        return (((((a[0] * r + a[1]) * r + a[2]) * r + a[3]) * r + a[4]) * r + a[5]) * q
-                / (((((b[0] * r + b[1]) * r + b[2]) * r + b[3]) * r + b[4]) * r + 1.0);
+        return (((((QA[0] * r + QA[1]) * r + QA[2]) * r + QA[3]) * r + QA[4]) * r + QA[5]) * q
+                / (((((QB[0] * r + QB[1]) * r + QB[2]) * r + QB[3]) * r + QB[4]) * r + 1.0);
+    }
+
+    private static double tailQuantile(double q) {
+        return (((((QC[0] * q + QC[1]) * q + QC[2]) * q + QC[3]) * q + QC[4]) * q + QC[5])
+                / ((((QD[0] * q + QD[1]) * q + QD[2]) * q + QD[3]) * q + 1.0);
     }
 
     static void requireConfidence(double confidence) {

@@ -34,7 +34,8 @@ package io.tiberius.bias;
  * @param mode                      how the comparison is judged
  * @param maxDisparity              observed mode: the largest allowed disparity. Statistical modes: the
  *                                  equivalence margin. From 0.0 to 1.0
- * @param maxDisparateTreatmentRate observed mode only: the largest allowed share of discordant paired trials
+ * @param maxDisparateTreatmentRate observed mode only: the largest allowed share of discordant paired trials.
+ *                                  1.0 (no limit) in the statistical modes
  * @param minAdverseImpactRatio     the smallest allowed adverse impact ratio (four-fifths rule: 0.8). 0.0 turns it off
  * @param confidence                statistical modes: the confidence level, such as 0.95
  */
@@ -119,7 +120,16 @@ public record BiasCriteria(
         return new BiasCriteria(mode, value, maxDisparateTreatmentRate, minAdverseImpactRatio, confidence);
     }
 
+    /**
+     * Observed mode only. The statistical modes judge the disparity; how consistently pairs are treated
+     * is verified by PUnit's equal-treatment criterion instead (see {@link FairnessContract}).
+     *
+     * @throws IllegalStateException in a statistical mode, where the limit would have no effect
+     */
     public BiasCriteria withMaxDisparateTreatmentRate(double value) {
+        if (statistical()) {
+            throw new IllegalStateException("maxDisparateTreatmentRate applies only to the observed mode, not " + mode);
+        }
         return new BiasCriteria(mode, maxDisparity, value, minAdverseImpactRatio, confidence);
     }
 

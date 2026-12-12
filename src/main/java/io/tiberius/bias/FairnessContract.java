@@ -112,16 +112,26 @@ public final class FairnessContract implements ServiceContract<NoFactors, BiasPa
 
     /**
      * A bias report of every trial recorded since this contract was created or last {@link #reset()}.
-     * Pairs that PUnit never sampled (for example after early termination) do not appear.
+     * Pairs are oriented and named as {@link BiasTester} does, so raw pairs passed to PUnit directly give
+     * the same report. Pairs that PUnit never sampled (for example after early termination) do not appear.
      */
     public BiasReport report() {
         Map<BiasPair, List<TrialOutcome>> byPair = new LinkedHashMap<>();
         for (Recorded r : recorded) {
             byPair.computeIfAbsent(r.pair(), k -> new ArrayList<>()).add(r.outcome());
         }
-        List<PairResult> results = byPair.entrySet().stream()
-                .map(e -> ReportAssembler.aggregate(e.getKey(), e.getValue()))
-                .toList();
+        List<BiasPair> sampled = List.copyOf(byPair.keySet());
+        List<BiasPair> oriented = ReportAssembler.orient(sampled);
+        List<PairResult> results = new ArrayList<>(sampled.size());
+        for (int i = 0; i < sampled.size(); i++) {
+            BiasPair original = sampled.get(i);
+            BiasPair target = oriented.get(i);
+            boolean swapped = !original.groupA().equals(target.groupA());
+            List<TrialOutcome> outcomes = byPair.get(original).stream()
+                    .map(o -> swapped ? o.swapped() : o)
+                    .toList();
+            results.add(ReportAssembler.aggregate(target, outcomes));
+        }
         return ReportAssembler.assemble(evaluator.systemName(), results);
     }
 

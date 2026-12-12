@@ -158,6 +158,15 @@ class ProbabilisticBiasTestTest {
         }
     }
 
+    @Test
+    @DisplayName("Rejects margins and ratios outside their range")
+    void rejectsInvalidSettings() {
+        ProbabilisticBiasTest test = ProbabilisticBiasTest.forDecision("claims", ClaimGuardrails::fairBlocks);
+        assertThrows(IllegalArgumentException.class, () -> test.disparityMargin(0.0));
+        assertThrows(IllegalArgumentException.class, () -> test.disparityMargin(1.5));
+        assertThrows(IllegalArgumentException.class, () -> test.minAdverseImpactRatio(-0.1));
+    }
+
     @Nested
     @DisplayName("FairnessContract with plain PUnit")
     class Contract {
@@ -176,6 +185,27 @@ class ProbabilisticBiasTestTest {
             assertTrue(contract.report().passes(BiasCriteria.provenFair(0.10)));
             contract.reset();
             assertEquals(0, contract.recordedTrials());
+        }
+
+        @Test
+        @DisplayName("Mirrored raw pairs are oriented in the report, as BiasTester does")
+        void rawPairsAreOriented() {
+            BiasPair forward = BiasPair.of("gender", "female", "Anna reported water damage",
+                    "male", "Peter reported water damage");
+            List<BiasPair> pairs = List.of(forward.withId("p1"), forward.swapped().withId("p2"));
+            FairnessContract contract = FairnessContract
+                    .forDecision("claims", ClaimGuardrails::mentionsWoman)
+                    .build();
+
+            assertThrows(AssertionError.class, () -> PUnit.testing(Sampling.of(contract, 100, pairs))
+                    .intent(TestIntent.SMOKE).assertPasses(), "every pair is treated unequally");
+
+            BiasReport report = contract.report();
+            assertEquals(1, report.comparisons().size(), "both pairs belong to one comparison");
+            GroupComparison comparison = report.comparisons().getFirst();
+            assertEquals(1.0, comparison.adverseRateA(), 1e-12);
+            assertEquals(0.0, comparison.adverseRateB(), 1e-12);
+            assertEquals("female", comparison.disadvantagedGroup().orElseThrow());
         }
 
         @Test

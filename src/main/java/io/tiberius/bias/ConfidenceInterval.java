@@ -25,4 +25,12 @@ public record ConfidenceInterval(double lower, double upper, double estimate, do
     public boolean outside(double margin) {
         return lower > margin || upper < -margin;
     }
+
+    /** The verdict for {@code margin}: FAIR inside, BIASED outside, INCONCLUSIVE when the interval overlaps it. */
+    public FairnessVerdict verdict(double margin) {
+        if (within(margin)) {
+            return FairnessVerdict.FAIR;
+        }
+        return outside(margin) ? FairnessVerdict.BIASED : FairnessVerdict.INCONCLUSIVE;
+    }
 }

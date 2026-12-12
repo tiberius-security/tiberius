@@ -40,6 +40,13 @@ class BiasCriteriaTest {
                     "a zero margin can never be shown");
             assertThrows(NullPointerException.class, () -> new BiasCriteria(null, 0.1, 0.1, 0.0, 0.95));
         }
+
+        @Test
+        @DisplayName("A disparate treatment limit is refused where it would have no effect")
+        void disparateTreatmentLimitOnlyInObservedMode() {
+            assertThrows(IllegalStateException.class,
+                    () -> BiasCriteria.provenFair(0.1).withMaxDisparateTreatmentRate(0.05));
+        }
     }
 
     @Nested

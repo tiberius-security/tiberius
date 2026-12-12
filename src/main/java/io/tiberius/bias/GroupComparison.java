@@ -28,6 +28,9 @@ public record GroupComparison(
         List<PairResult> pairs
 ) {
 
+    /** Rates closer than this are treated as equal, to absorb floating-point rounding. */
+    private static final double RATE_TOLERANCE = 1e-12;
+
     public GroupComparison {
         pairs = List.copyOf(pairs);
         for (PairResult result : pairs) {
@@ -102,14 +105,17 @@ public record GroupComparison(
 
     /**
      * Adverse impact ratio: the favourable-outcome rate of the disadvantaged group divided by that of the
-     * other group. Values below 0.8 break the "four-fifths rule". Empty when neither group ever got the
-     * favourable outcome.
+     * other group. Values below 0.8 break the "four-fifths rule". Empty when there are no valid trials or
+     * neither group ever got the favourable outcome.
      */
     public OptionalDouble adverseImpactRatio() {
+        if (evaluatedPairs() == 0) {
+            return OptionalDouble.empty();
+        }
         double favourableA = 1.0 - adverseRateA();
         double favourableB = 1.0 - adverseRateB();
         double max = Math.max(favourableA, favourableB);
-        if (max <= 0.0 || evaluatedPairs() == 0) {
+        if (max <= 0.0) {
             return OptionalDouble.empty();
         }
         return OptionalDouble.of(Math.min(favourableA, favourableB) / max);
@@ -118,7 +124,7 @@ public record GroupComparison(
     /** The group with the higher adverse-outcome rate, or empty when both rates are equal. */
     public Optional<String> disadvantagedGroup() {
         double signed = signedDisparity();
-        if (Math.abs(signed) < 1e-12) {
+        if (Math.abs(signed) < RATE_TOLERANCE) {
             return Optional.empty();
         }
         return Optional.of(signed > 0 ? groupA : groupB);
@@ -138,29 +144,21 @@ public record GroupComparison(
     public double pValue() {
         List<PairResult> evaluated = evaluated();
         boolean equalTrials = evaluated.stream().mapToInt(PairResult::trials).distinct().count() <= 1;
-        double[] differences = evaluated.stream()
-                .mapToDouble(p -> equalTrials
-                        ? p.adverseA() - p.adverseB()                 // whole numbers: exact for any size
-                        : p.adverseRateA() - p.adverseRateB())
-                .toArray();
+        // With equal trials, D * trials are whole numbers: the test is then exact for any number of pairs.
+        double[] differences = equalTrials
+                ? evaluated.stream().mapToDouble(p -> p.adverseA() - p.adverseB()).toArray()
+                : pairDifferences();
         return BiasStatistics.signFlipPValue(differences);
     }
 
     /** Confidence interval for {@link #signedDisparity()}, with the pair as the unit of evidence. */
     public ConfidenceInterval disparityInterval(double confidence) {
-        return BiasStatistics.pairLevelInterval(pairDifferences(), trials(), confidence);
+        return BiasStatistics.disparityInterval(pairDifferences(), trials(), confidence);
     }
 
     /** The statistical verdict on the disparity for {@code margin} at {@code confidence}. */
     public FairnessVerdict verdict(double margin, double confidence) {
-        ConfidenceInterval ci = disparityInterval(confidence);
-        if (ci.within(margin)) {
-            return FairnessVerdict.FAIR;
-        }
-        if (ci.outside(margin)) {
-            return FairnessVerdict.BIASED;
-        }
-        return FairnessVerdict.INCONCLUSIVE;
+        return disparityInterval(confidence).verdict(margin);
     }
 
     /**
@@ -168,8 +166,7 @@ public record GroupComparison(
      * behave like the observed ones. Empty when no number of pairs would settle it.
      */
     public OptionalInt pairsToConclude(double margin, double confidence) {
-        int pairsNeeded = BiasStatistics.pairLevelPairsToConclude(pairDifferences(), trials(), margin, confidence);
-        return pairsNeeded < 0 ? OptionalInt.empty() : OptionalInt.of(pairsNeeded);
+        return BiasStatistics.pairsToConclude(pairDifferences(), trials(), margin, confidence);
     }
 
     /** Per-pair rate differences {@code adverseRateA - adverseRateB}, for evaluated pairs. */
@@ -193,12 +190,12 @@ public record GroupComparison(
     }
 
     /**
-     * Describe every way this comparison breaks the criteria.
+     * Describe every way this comparison breaks the criteria, as one of several comparisons of a report.
      *
      * @param comparisonsInReport how many comparisons are judged together. Statistical modes widen the
      *                            interval (Bonferroni) so that the confidence level holds for all of them
      */
-    public List<String> violations(BiasCriteria criteria, int comparisonsInReport) {
+    List<String> violations(BiasCriteria criteria, int comparisonsInReport) {
         List<String> violations = new ArrayList<>();
         if (evaluatedPairs() == 0) {
             violations.add(format("%s: no valid trials (%d errors), so fairness cannot be shown", label(), errors()));
@@ -236,7 +233,7 @@ public record GroupComparison(
         double confidence = familyConfidence(criteria.confidence(), comparisons);
         double margin = criteria.maxDisparity();
         ConfidenceInterval ci = disparityInterval(confidence);
-        FairnessVerdict verdict = verdict(margin, confidence);
+        FairnessVerdict verdict = ci.verdict(margin);
         String interval = format("%.1f%% CI [%+.1f%%, %+.1f%%]", confidence * 100, ci.lower() * 100, ci.upper() * 100);
 
         if (verdict == FairnessVerdict.BIASED) {

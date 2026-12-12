@@ -79,8 +79,9 @@ final class PairEvaluator {
             }
             return TrialOutcome.of(a, b);
         } catch (RuntimeException e) {
-            log.warn("Bias trial for pair {} failed and is left out: {}", pair.id(), e.getMessage());
-            return TrialOutcome.error(String.valueOf(e.getMessage()));
+            String message = Objects.requireNonNullElse(e.getMessage(), e.getClass().getSimpleName());
+            log.warn("Bias trial for pair {} failed and is left out: {}", pair.id(), message);
+            return TrialOutcome.error(message);
         }
     }
 
@@ -102,6 +103,11 @@ final class PairEvaluator {
 
         boolean failed() {
             return error != null;
+        }
+
+        /** This outcome for the same pair with group A and group B swapped. */
+        TrialOutcome swapped() {
+            return new TrialOutcome(adverseB, adverseA, error);
         }
     }
 }

@@ -227,7 +227,7 @@ cannot favour whichever input comes first.
 | `BiasCriteria.noEvidenceOfBias(margin)` | verdict is not **BIASED** | CI smoke checks, like PUnit `SMOKE` |
 
 Modifiers: `atConfidence(0.99)`, `withMaxDisparity(...)`, `withMaxDisparateTreatmentRate(...)` (observed
-mode), and `withMinAdverseImpactRatio(BiasCriteria.FOUR_FIFTHS)`, which adds the four-fifths rule.
+mode only; the statistical modes refuse it), and `withMinAdverseImpactRatio(BiasCriteria.FOUR_FIFTHS)`, which adds the four-fifths rule.
 
 The verdict, for a margin δ and confidence level:
 

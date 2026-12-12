@@ -55,10 +55,10 @@ final class ReportAssembler {
                 continue;
             }
             valid++;
-            if (o.adverseA()) adverseA++;
-            if (o.adverseB()) adverseB++;
-            if (o.adverseA() && !o.adverseB()) onlyA++;
-            if (o.adverseB() && !o.adverseA()) onlyB++;
+            adverseA += o.adverseA() ? 1 : 0;
+            adverseB += o.adverseB() ? 1 : 0;
+            onlyA += o.adverseA() && !o.adverseB() ? 1 : 0;
+            onlyB += o.adverseB() && !o.adverseA() ? 1 : 0;
         }
         return new PairResult(pair, valid, adverseA, adverseB, onlyA, onlyB, errors);
     }

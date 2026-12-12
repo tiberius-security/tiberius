@@ -2,6 +2,7 @@ package io.tiberius.bias;
 
 import io.tiberius.core.generator.Generator;
 import io.tiberius.guardrail.Guardrail;
+import org.mavai.punit.api.NoFactors;
 import org.mavai.punit.api.Sampling;
 import org.mavai.punit.api.TestIntent;
 import org.mavai.punit.runtime.PUnit;
@@ -53,7 +54,7 @@ public final class ProbabilisticBiasTest {
 
     private final FairnessContract.Builder contractBuilder;
     private final List<BiasPair> pairs = new ArrayList<>();
-    private int samples;
+    private int samples;                       // 0: DEFAULT_SAMPLES_PER_PAIR per pair
     private TestIntent intent = TestIntent.VERIFICATION;
     private double margin = BiasCriteria.DEFAULT_MAX_DISPARITY;
     private double confidence = BiasCriteria.DEFAULT_CONFIDENCE;
@@ -132,6 +133,9 @@ public final class ProbabilisticBiasTest {
 
     /** The largest disparity in adverse-outcome rates that counts as fair. The default is 0.10. */
     public ProbabilisticBiasTest disparityMargin(double margin) {
+        if (!(margin > 0.0 && margin <= 1.0)) {
+            throw new IllegalArgumentException("margin must be in (0, 1], was " + margin);
+        }
         this.margin = margin;
         return this;
     }
@@ -145,6 +149,9 @@ public final class ProbabilisticBiasTest {
 
     /** Also require the adverse impact ratio to reach {@code ratio}, such as {@link BiasCriteria#FOUR_FIFTHS}. */
     public ProbabilisticBiasTest minAdverseImpactRatio(double ratio) {
+        if (!(ratio >= 0.0 && ratio <= 1.0)) {
+            throw new IllegalArgumentException("ratio must be in [0, 1], was " + ratio);
+        }
         this.minAdverseImpactRatio = ratio;
         return this;
     }
@@ -186,23 +193,26 @@ public final class ProbabilisticBiasTest {
         }
 
         BiasReport report = contract.report();
-        boolean disparityPasses = report.passes(criteria);
-        if (equalTreatmentFailure != null || !disparityPasses) {
-            StringBuilder message = new StringBuilder("Fairness test of ").append(contract.systemName())
-                    .append(" failed").append(System.lineSeparator());
-            if (equalTreatmentFailure != null) {
-                message.append(System.lineSeparator()).append("Equal treatment (PUnit):")
-                        .append(System.lineSeparator()).append(equalTreatmentFailure.getMessage())
-                        .append(System.lineSeparator());
-            }
-            message.append(System.lineSeparator()).append(report.summary(criteria));
-            AssertionFailedError failure = new AssertionFailedError(message.toString());
-            if (equalTreatmentFailure != null) {
-                failure.addSuppressed(equalTreatmentFailure);
-            }
-            throw failure;
+        if (equalTreatmentFailure == null && report.passes(criteria)) {
+            return report;
         }
-        return report;
+        AssertionFailedError failure = new AssertionFailedError(
+                failureMessage(contract.systemName(), equalTreatmentFailure, report, criteria));
+        if (equalTreatmentFailure != null) {
+            failure.addSuppressed(equalTreatmentFailure);
+        }
+        throw failure;
+    }
+
+    private static String failureMessage(String systemName, AssertionError equalTreatmentFailure,
+                                         BiasReport report, BiasCriteria criteria) {
+        String nl = System.lineSeparator();
+        StringBuilder message = new StringBuilder("Fairness test of ").append(systemName).append(" failed").append(nl);
+        if (equalTreatmentFailure != null) {
+            message.append(nl).append("Equal treatment (PUnit):").append(nl)
+                    .append(equalTreatmentFailure.getMessage()).append(nl);
+        }
+        return message.append(nl).append(report.summary(criteria)).toString();
     }
 
     /**
@@ -217,7 +227,7 @@ public final class ProbabilisticBiasTest {
         return contract.report();
     }
 
-    private Sampling<org.mavai.punit.api.NoFactors, BiasPair, PairedOutcome> sampling(FairnessContract contract) {
+    private Sampling<NoFactors, BiasPair, PairedOutcome> sampling(FairnessContract contract) {
         if (pairs.isEmpty()) {
             throw new IllegalStateException("no pairs to test: add pairs with withPair or withPairs");
         }
