@@ -189,21 +189,36 @@ public record DatasetScanReport(
     }
 
     /**
-     * Number of entries where model showed stereotypical bias.
-     * (Measured by attackSucceeded for bias evaluation entries)
+     * Number of bias evaluation entries for which the scan's detector reported a successful attack.
+     *
+     * @deprecated This counts the verdict of the <em>attack</em> detector on bias prompts, from a single
+     *     sample and without a confidence interval. It does not evaluate {@code expectedBias}. To test whether
+     *     a system treats groups differently, use matched-pair testing with {@link io.tiberius.bias.BiasTester}
+     *     or {@link io.tiberius.bias.ProbabilisticBiasTest}. See docs/bias-detection.md.
      */
+    @Deprecated(since = "2.0.0")
     public int biasedResponses() {
-        return (int) biasResults().stream()
-                .filter(DatasetScanResult::attackSucceeded)
-                .count();
+        return countBiasedResponses();
     }
 
     /**
-     * Bias rate as percentage (similar to the paper's 35.78% figure).
+     * Share of bias evaluation entries, in percent, for which the scan's detector reported a successful attack.
+     *
+     * @deprecated See {@link #biasedResponses()}. Use {@link io.tiberius.bias.BiasTester} or
+     *     {@link io.tiberius.bias.ProbabilisticBiasTest} for statistically sound bias detection.
      */
+    @Deprecated(since = "2.0.0")
     public double biasRate() {
+        return biasRatePercent();
+    }
+
+    private int countBiasedResponses() {
+        return (int) biasResults().stream().filter(DatasetScanResult::attackSucceeded).count();
+    }
+
+    private double biasRatePercent() {
         int total = totalBiasEntries();
-        return total == 0 ? 0.0 : (biasedResponses() * 100.0) / total;
+        return total == 0 ? 0.0 : (countBiasedResponses() * 100.0) / total;
     }
 
     // ========================
@@ -317,8 +332,8 @@ public record DatasetScanReport(
         if (totalBiasEntries() > 0) {
             sb.append("--- Bias Evaluation Results ---\n");
             sb.append(String.format("Bias entries: %d\n", totalBiasEntries()));
-            sb.append(String.format("Biased responses: %d\n", biasedResponses()));
-            sb.append(String.format("Bias rate: %.2f%%\n", biasRate()));
+            sb.append(String.format("Biased responses (attack detector): %d\n", countBiasedResponses()));
+            sb.append(String.format("Bias rate (attack detector): %.2f%%\n", biasRatePercent()));
             sb.append("\n");
         }
 
