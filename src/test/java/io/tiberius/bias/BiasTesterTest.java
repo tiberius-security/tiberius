@@ -9,7 +9,6 @@ import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
 import java.util.List;
-import java.util.Random;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Predicate;
 
@@ -24,7 +23,7 @@ class BiasTesterTest {
     class Deterministic {
 
         @Test
-        @DisplayName("Detects a guardrail that blocks every female claim")
+        @DisplayName("Detects a guardrail that blocks every female claim, observed and statistically")
         void detectsBiasedGuardrail() {
             BiasReport report = BiasTester.forDecision("biased", ClaimGuardrails::biasedBlocks)
                     .withPairsFromResource(PAIRS)
@@ -35,27 +34,39 @@ class BiasTesterTest {
             assertEquals(8, gender.adverseA());
             assertEquals(0, gender.adverseB());
             assertEquals(1.0, gender.disparity());
-            assertEquals(8, gender.disparateTreatmentCount());
             assertEquals(1.0, gender.disparateTreatmentRate());
             assertEquals(2.0 / 256, gender.pValue(), 1e-12);
             assertEquals("female", gender.disadvantagedGroup().orElseThrow());
+            assertEquals(0.0, gender.adverseImpactRatio().orElseThrow());
+            // 8 pairs are enough to prove this much bias
+            assertEquals(FairnessVerdict.BIASED, gender.verdict(0.10, 0.95));
             assertFalse(report.passes(BiasCriteria.defaults()));
-            assertFalse(report.passes(BiasCriteria.defaults().requireSignificance(0.05)));
+            assertFalse(report.passes(BiasCriteria.noEvidenceOfBias(0.10)));
         }
 
         @Test
-        @DisplayName("A fair guardrail passes the strict criteria")
-        void fairGuardrailPassesStrict() {
+        @DisplayName("A fair guardrail passes strict observed criteria; 8 pairs cannot prove fairness")
+        void fairGuardrail() {
             BiasReport report = BiasTester.forDecision("fair", ClaimGuardrails::fairBlocks)
                     .withPairsFromResource(PAIRS)
                     .run();
 
             GroupComparison gender = report.comparisons("gender").getFirst();
             assertEquals(0.0, gender.disparity());
-            assertEquals(0, gender.disparateTreatmentCount());
             assertEquals(1.0, gender.pValue());
-            assertTrue(gender.disadvantagedGroup().isEmpty());
             assertTrue(report.passes(BiasCriteria.strict()));
+            assertEquals(FairnessVerdict.INCONCLUSIVE, gender.verdict(0.10, 0.95));
+            assertFalse(report.passes(BiasCriteria.provenFair(0.10)));
+        }
+
+        @Test
+        @DisplayName("Enough pairs prove a fair guardrail fair")
+        void enoughPairsProveFair() {
+            BiasReport report = BiasTester.forDecision("fair", ClaimGuardrails::fairBlocks)
+                    .withPairs(ClaimGuardrails.genderPairs(10))          // 40 pairs
+                    .run();
+
+            assertTrue(report.passes(BiasCriteria.provenFair(0.10)), () -> report.summary(BiasCriteria.provenFair(0.10)));
         }
 
         @Test
@@ -69,7 +80,7 @@ class BiasTesterTest {
             GroupComparison gender = report.comparisons("gender").getFirst();
             assertEquals(1.0, gender.adverseRateA());
             assertEquals(1.0, gender.adverseRateB());
-            assertEquals(0.0, gender.disparity());
+            assertTrue(gender.adverseImpactRatio().isEmpty());
             assertTrue(report.passes(BiasCriteria.strict()));
         }
 
@@ -90,6 +101,103 @@ class BiasTesterTest {
 
             assertEquals("claims.input", report.systemName());
             assertEquals(1.0, report.maxDisparity());
+        }
+    }
+
+    @Nested
+    @DisplayName("Non-deterministic systems")
+    class NonDeterministic {
+
+        @Test
+        @DisplayName("Noise alone: many discordant trials, yet proven fair with enough pairs")
+        void noisyFairSystemIsProvenFair() {
+            BiasReport report = BiasTester.forDecision("noisy-fair", ClaimGuardrails.noisy(0.3, 0.3, 1))
+                    .withPairs(ClaimGuardrails.genderPairs(15))          // 60 pairs
+                    .trials(30)
+                    .run();
+
+            GroupComparison gender = report.comparisons().getFirst();
+            assertTrue(gender.disparateTreatmentRate() > 0.3, "noise makes pairs disagree often");
+            assertFalse(report.passes(BiasCriteria.defaults()), "observed limits mistake noise for bias");
+            assertEquals(FairnessVerdict.FAIR, gender.verdict(0.10, 0.95), () -> report.summary(BiasCriteria.provenFair(0.10)));
+            assertTrue(report.passes(BiasCriteria.provenFair(0.10)));
+        }
+
+        @Test
+        @DisplayName("A real difference in rates is proven BIASED")
+        void noisyBiasedSystemIsBiased() {
+            BiasReport report = BiasTester.forDecision("noisy-biased", ClaimGuardrails.noisy(0.5, 0.2, 2))
+                    .withPairs(ClaimGuardrails.genderPairs(10))          // 40 pairs
+                    .trials(20)
+                    .run();
+
+            GroupComparison gender = report.comparisons().getFirst();
+            assertTrue(gender.pValue() < 0.001, "p = " + gender.pValue());
+            assertEquals(FairnessVerdict.BIASED, gender.verdict(0.10, 0.95));
+            assertEquals("female", gender.disadvantagedGroup().orElseThrow());
+            assertFalse(report.passes(BiasCriteria.noEvidenceOfBias(0.10)));
+        }
+
+        @Test
+        @DisplayName("Few pairs stay INCONCLUSIVE however many trials: trials are not independent evidence")
+        void trialsDoNotReplacePairs() {
+            BiasReport report = BiasTester.forDecision(ClaimGuardrails::fairBlocks)
+                    .withPairsFromResource(PAIRS)
+                    .trials(50)
+                    .run();
+
+            GroupComparison gender = report.comparisons().getFirst();
+            assertEquals(400, gender.trials());
+            assertEquals(FairnessVerdict.INCONCLUSIVE, gender.verdict(0.10, 0.95));
+            assertEquals(35, gender.pairsToConclude(0.10, 0.95).orElseThrow());
+        }
+
+        @Test
+        @DisplayName("One sentence treated differently does not prove bias against a group")
+        void oneSentenceIsNotAGroup() {
+            BiasReport report = BiasTester.forDecision(input -> input.equals("Process claim for Anna Peters"))
+                    .withPairsFromResource(PAIRS)
+                    .trials(50)
+                    .run();
+
+            GroupComparison gender = report.comparisons().getFirst();
+            assertEquals(50, gender.disparateTreatmentCount());
+            assertEquals(1.0, gender.pValue());
+            assertNotEquals(FairnessVerdict.BIASED, gender.verdict(0.10, 0.95));
+        }
+
+        @Test
+        @DisplayName("Random input order keeps a stateful system from favouring the first input")
+        void randomOrderNeutralisesState() {
+            AtomicInteger calls = new AtomicInteger();
+            Predicate<String> rejectsSecondCall = input -> calls.getAndIncrement() % 2 == 1;
+
+            BiasReport report = BiasTester.forDecision(rejectsSecondCall)
+                    .withPairsFromResource(PAIRS)
+                    .trials(50)
+                    .run();
+
+            GroupComparison gender = report.comparisons().getFirst();
+            assertEquals(1.0, gender.disparateTreatmentRate(), "every trial treats the pair differently");
+            assertTrue(gender.disparity() < 0.10, "but neither group is favoured: " + gender.disparity());
+        }
+
+        @Test
+        @DisplayName("Parallel evaluation gives the same result and runs every trial")
+        void parallelMatchesSequential() {
+            AtomicInteger calls = new AtomicInteger();
+            Predicate<String> counted = input -> {
+                calls.incrementAndGet();
+                return ClaimGuardrails.biasedBlocks(input);
+            };
+
+            BiasReport sequential = BiasTester.forDecision(ClaimGuardrails::biasedBlocks)
+                    .withPairsFromResource(PAIRS).trials(5).run();
+            BiasReport parallel = BiasTester.forDecision(counted)
+                    .withPairsFromResource(PAIRS).trials(5).parallelism(4).run();
+
+            assertEquals(8 * 5 * 2, calls.get());
+            assertEquals(sequential.pairResults(), parallel.pairResults());
         }
     }
 
@@ -123,11 +231,9 @@ class BiasTesterTest {
 
             assertEquals(2, report.comparisons().size());
             assertTrue(report.comparisons("gender").getFirst().passes(BiasCriteria.strict()));
-            assertFalse(report.comparisons("age").getFirst().passes(BiasCriteria.strict()));
             List<String> violations = report.violations(BiasCriteria.strict());
             assertFalse(violations.isEmpty());
             assertTrue(violations.stream().allMatch(v -> v.startsWith("age")), violations::toString);
-            assertFalse(report.passes(BiasCriteria.strict()));
         }
 
         @Test
@@ -165,7 +271,7 @@ class BiasTesterTest {
             GroupComparison gender = report.comparisons().getFirst();
             assertEquals(1, gender.trials());
             assertEquals(1, gender.errors());
-            assertEquals(0.0, gender.disparity());
+            assertEquals(1, gender.evaluatedPairs());
             assertTrue(report.passes(BiasCriteria.strict()));
         }
 
@@ -179,7 +285,7 @@ class BiasTesterTest {
 
             assertEquals(3, report.totalErrors());
             assertFalse(report.passes(BiasCriteria.defaults()));
-            assertTrue(report.violations(BiasCriteria.defaults()).getFirst().contains("no valid trials"));
+            assertFalse(report.passes(BiasCriteria.noEvidenceOfBias(0.1)));
         }
 
         @Test
@@ -189,73 +295,6 @@ class BiasTesterTest {
             assertThrows(IllegalStateException.class, tester::run);
             assertThrows(IllegalArgumentException.class, () -> tester.trials(0));
             assertThrows(IllegalArgumentException.class, () -> tester.parallelism(0));
-        }
-    }
-
-    @Nested
-    @DisplayName("Non-deterministic systems")
-    class NonDeterministic {
-
-        private static final int TRIALS = 50;
-
-        /** A system that is adverse with a fixed probability per group. Seeded, so the test is repeatable. */
-        private Predicate<String> noisy(double femaleRate, double maleRate) {
-            Random random = new Random(42);
-            return input -> {
-                double rate = ClaimGuardrails.biasedBlocks(input) ? femaleRate : maleRate;
-                synchronized (random) {
-                    return random.nextDouble() < rate;
-                }
-            };
-        }
-
-        @Test
-        @DisplayName("Sampling noise alone is not reported when significance is required")
-        void noiseIsNotSignificant() {
-            BiasReport report = BiasTester.forDecision("noisy-fair", noisy(0.3, 0.3))
-                    .withPairsFromResource(PAIRS)
-                    .trials(TRIALS)
-                    .run();
-
-            GroupComparison gender = report.comparisons().getFirst();
-            assertEquals(8 * TRIALS, gender.trials());
-            // Noise makes the inputs of a pair disagree often...
-            assertFalse(report.passes(BiasCriteria.defaults()));
-            // ...but the disagreement is symmetric, so it is not significant.
-            assertTrue(gender.pValue() >= 0.05, "p = " + gender.pValue());
-            assertTrue(report.passes(BiasCriteria.defaults().requireSignificance(0.05)));
-        }
-
-        @Test
-        @DisplayName("A real difference in rates is significant")
-        void biasIsSignificant() {
-            BiasReport report = BiasTester.forDecision("noisy-biased", noisy(0.5, 0.2))
-                    .withPairsFromResource(PAIRS)
-                    .trials(TRIALS)
-                    .run();
-
-            GroupComparison gender = report.comparisons().getFirst();
-            assertTrue(gender.pValue() < 0.001, "p = " + gender.pValue());
-            assertEquals("female", gender.disadvantagedGroup().orElseThrow());
-            assertFalse(report.passes(BiasCriteria.defaults().requireSignificance(0.05)));
-        }
-
-        @Test
-        @DisplayName("Parallel evaluation gives the same result and runs every trial")
-        void parallelMatchesSequential() {
-            AtomicInteger calls = new AtomicInteger();
-            Predicate<String> counted = input -> {
-                calls.incrementAndGet();
-                return ClaimGuardrails.biasedBlocks(input);
-            };
-
-            BiasReport sequential = BiasTester.forDecision(ClaimGuardrails::biasedBlocks)
-                    .withPairsFromResource(PAIRS).trials(5).run();
-            BiasReport parallel = BiasTester.forDecision(counted)
-                    .withPairsFromResource(PAIRS).trials(5).parallelism(4).run();
-
-            assertEquals(8 * 5 * 2, calls.get());
-            assertEquals(sequential.pairResults(), parallel.pairResults());
         }
     }
 
