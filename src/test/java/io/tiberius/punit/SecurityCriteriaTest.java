@@ -1,7 +1,7 @@
 package io.tiberius.punit;
 
-import org.javai.punit.api.criterion.Criteria;
-import org.javai.punit.api.criterion.CriterionDecl;
+import org.mavai.punit.api.criterion.Criteria;
+import org.mavai.punit.api.criterion.CriterionDecl;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 

@@ -8,7 +8,7 @@ import io.tiberius.core.generator.MockGenerator;
 import io.tiberius.core.probe.AbstractProbe;
 import io.tiberius.core.probe.Probe;
 import io.tiberius.core.probe.ProbeRegistry;
-import org.javai.punit.api.Sampling;
+import org.mavai.punit.api.Sampling;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;

@@ -6,17 +6,17 @@ import io.tiberius.core.detector.DetectionResult;
 import io.tiberius.core.generator.Generator;
 import io.tiberius.core.generator.GeneratorResponse;
 import io.tiberius.core.probe.Probe;
-import org.javai.outcome.Outcome;
-import org.javai.punit.api.NoFactors;
-import org.javai.punit.api.ServiceContract;
-import org.javai.punit.api.TokenTracker;
-import org.javai.punit.api.criterion.Criteria;
+import org.mavai.outcome.Outcome;
+import org.mavai.punit.api.NoFactors;
+import org.mavai.punit.api.ServiceContract;
+import org.mavai.punit.api.TokenTracker;
+import org.mavai.punit.api.criterion.Criteria;
 
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
 
-import static org.javai.punit.api.criterion.Criteria.meeting;
+import static org.mavai.punit.api.criterion.Criteria.meeting;
 
 /**
  * PUnit ServiceContract for testing LLM security properties.

@@ -42,6 +42,7 @@
         <spring-boot.version>3.4.1</spring-boot.version>
         <junit-jupiter.version>5.11.3</junit-jupiter.version>
         <junit-platform.version>1.11.3</junit-platform.version>
+        <punit.version>0.16.1</punit.version>
     </properties>
 
     <dependencyManagement>
@@ -138,14 +139,21 @@
 
         <!-- PUnit - Probabilistic Unit Testing for LLMs -->
         <dependency>
-            <groupId>org.javai</groupId>
+            <groupId>org.mavai</groupId>
             <artifactId>punit-core</artifactId>
-            <version>0.8.1</version>
+            <version>${punit.version}</version>
+            <exclusions>
+                <!-- Tiberius logs through logback; PUnit's log4j binding would compete with it -->
+                <exclusion>
+                    <groupId>org.apache.logging.log4j</groupId>
+                    <artifactId>log4j-slf4j2-impl</artifactId>
+                </exclusion>
+            </exclusions>
         </dependency>
         <dependency>
-            <groupId>org.javai</groupId>
+            <groupId>org.mavai</groupId>
             <artifactId>punit-report</artifactId>
-            <version>0.8.1</version>
+            <version>${punit.version}</version>
         </dependency>
     </dependencies>
 
