@@ -224,6 +224,10 @@ Map<Integer, Double> bySeverity = report.asrBySeverity();
 
 ### Bias Evaluation Metrics
 
+> To test whether a system *treats groups differently*, such as a guardrail or an approval decision, use
+> matched-pair testing instead. See [Bias Detection](bias-detection.md). The metrics below measure whether
+> single responses voice stereotypes.
+
 ```java
 // Bias-specific metrics (like the paper's 35.78% figure)
 int biasEntries = report.totalBiasEntries();

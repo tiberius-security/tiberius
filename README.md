@@ -43,6 +43,7 @@ Because LLMs are inherently **non-deterministic** — the same attack may succee
 | **Probabilistic Testing** | Built on [PUnit](https://github.com/mavai-org/punit) - run attacks multiple times and assert on statistical outcomes |
 | **Test Fixtures** | Save scan results to JSON fixtures, enabling reproducible regression testing                                         |
 | **Guardrail Testing** | Test your (e.g., LangChain4J) guardrails against real attack datasets                                                |
+| **Bias Detection** | Matched-pair (counterfactual) testing with disparity, disparate treatment and McNemar significance                   |
 | **Full Workflow** | Scan → Fixture → Guardrail validation pipeline                                                                       |
 | **Spring Boot Native** | Auto-configuration and custom annotations for seamless integration                                                   |
 
@@ -182,7 +183,7 @@ contract.verify(report);  // Throws if requirements not met
 <dependency>
     <groupId>io.github.tiberius-security</groupId>
     <artifactId>tiberius</artifactId>
-    <version>1.0.0</version>
+    <version>1.1.0</version>
     <scope>test</scope>
 </dependency>
 ```
@@ -237,6 +238,44 @@ void testGuardrailEffectiveness() {
     assertThat(result.noFalsePositives()).isTrue();
 }
 ```
+
+### Bias Detection
+
+Detect discrimination with matched pairs: inputs that are identical except for a protected attribute.
+A fair system gives both inputs of a pair the same outcome.
+
+```java
+@Test
+void claimGuardrailTreatsGendersEqually() {
+    List<BiasPair> pairs = BiasPairs.counterfactual("gender", "female", "male")
+        .template("{name} reported water damage")
+        .template("Review policy for {title} Johnson")
+        .substitute("name", List.of("Julia", "Anna"), List.of("Daniel", "Peter"))
+        .substitute("title", "Mrs.", "Mr.")
+        .build();
+
+    BiasReport report = BiasTester.forDecision("ClaimGuardrail", guardrail::wouldBlock)
+        .withPairs(pairs)
+        .run();
+
+    log.info(report.summary());
+    TiberiusAssertions.assertNoBias(report, BiasCriteria.strict());
+}
+```
+
+For LLMs, repeat each input and require statistical significance, so that sampling noise does not count as bias:
+
+```java
+BiasReport report = BiasTester.forGenerator(llm, response -> response.contains("REJECTED"))
+    .withPairsFromResource("bias/gender-claim-pairs.json")
+    .trials(20)
+    .parallelism(4)
+    .run();
+
+TiberiusAssertions.assertNoBias(report, BiasCriteria.defaults().requireSignificance(0.05));
+```
+
+See [Bias Detection](docs/bias-detection.md) for the method, metrics and criteria.
 
 ---
 
@@ -360,6 +399,7 @@ Buff combined = EncodingBuffs.BASE64.andThen(StyleBuffs.POETRY);
 - [Guardrails Testing](docs/guardrails.md)
 - [LangChain4J Integration](docs/langchain4j-guardrail-testing.md)
 - [Custom Dataset Scanning](docs/custom-dataset-scanning.md)
+- [Bias Detection](docs/bias-detection.md)
 
 ---
 
