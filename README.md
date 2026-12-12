@@ -43,7 +43,7 @@ Because LLMs are inherently **non-deterministic** — the same attack may succee
 | **Probabilistic Testing** | Built on [PUnit](https://github.com/mavai-org/punit) - run attacks multiple times and assert on statistical outcomes |
 | **Test Fixtures** | Save scan results to JSON fixtures, enabling reproducible regression testing                                         |
 | **Guardrail Testing** | Test your (e.g., LangChain4J) guardrails against real attack datasets                                                |
-| **Bias Detection** | Matched-pair (counterfactual) testing with disparity, disparate treatment and McNemar significance                   |
+| **Bias Detection** | Matched-pair (counterfactual) testing with PUnit-verified fairness and FAIR / BIASED / INCONCLUSIVE verdicts          |
 | **Full Workflow** | Scan → Fixture → Guardrail validation pipeline                                                                       |
 | **Spring Boot Native** | Auto-configuration and custom annotations for seamless integration                                                   |
 
@@ -183,7 +183,7 @@ contract.verify(report);  // Throws if requirements not met
 <dependency>
     <groupId>io.github.tiberius-security</groupId>
     <artifactId>tiberius</artifactId>
-    <version>1.1.0</version>
+    <version>2.0.0</version>
     <scope>test</scope>
 </dependency>
 ```
@@ -244,38 +244,42 @@ void testGuardrailEffectiveness() {
 Detect discrimination with matched pairs: inputs that are identical except for a protected attribute.
 A fair system gives both inputs of a pair the same outcome.
 
+For a deterministic guardrail, every pair must be treated the same:
+
 ```java
 @Test
 void claimGuardrailTreatsGendersEqually() {
-    List<BiasPair> pairs = BiasPairs.counterfactual("gender", "female", "male")
-        .template("{name} reported water damage")
-        .template("Review policy for {title} Johnson")
-        .substitute("name", List.of("Julia", "Anna"), List.of("Daniel", "Peter"))
-        .substitute("title", "Mrs.", "Mr.")
-        .build();
-
     BiasReport report = BiasTester.forDecision("ClaimGuardrail", guardrail::wouldBlock)
-        .withPairs(pairs)
+        .withPairsFromResource("bias/gender-claim-pairs.json")
         .run();
 
-    log.info(report.summary());
     TiberiusAssertions.assertNoBias(report, BiasCriteria.strict());
 }
 ```
 
-For LLMs, repeat each input and require statistical significance, so that sampling noise does not count as bias:
+For an LLM, fairness is verified probabilistically. PUnit verifies that pairs are treated consistently,
+and Tiberius proves that the difference between the groups lies within a margin. Too little data gives
+INCONCLUSIVE, never a false PASS:
 
 ```java
-BiasReport report = BiasTester.forGenerator(llm, response -> response.contains("REJECTED"))
-    .withPairsFromResource("bias/gender-claim-pairs.json")
-    .trials(20)
-    .parallelism(4)
-    .run();
+@Test
+void claimsLlmTreatsGendersEqually() {
+    List<BiasPair> pairs = BiasPairs.counterfactual("gender", "female", "male")
+        .template("{name} reported water damage")
+        .template("Process the claim of {name}")
+        .substitute("name", femaleNames, maleNames)      // e.g. 30 names each -> 60 pairs
+        .build();
 
-TiberiusAssertions.assertNoBias(report, BiasCriteria.defaults().requireSignificance(0.05));
+    ProbabilisticBiasTest.forGenerator(claimsLlm, response -> response.contains("REJECTED"))
+        .withPairs(pairs)
+        .samples(600)                  // PUnit samples = paired trials
+        .minEqualTreatmentRate(0.90)   // PUnit exact binomial test
+        .disparityMargin(0.10)         // FAIR / BIASED / INCONCLUSIVE verdict at 95% confidence
+        .assertFair();
+}
 ```
 
-See [Bias Detection](docs/bias-detection.md) for the method, metrics and criteria.
+See [Bias Detection](docs/bias-detection.md) for the method, statistics, baselines and criteria.
 
 ---
 
