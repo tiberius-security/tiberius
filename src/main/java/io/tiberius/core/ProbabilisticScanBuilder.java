@@ -8,9 +8,9 @@ import io.tiberius.core.result.ScanReport;
 import io.tiberius.core.result.ScanResult;
 import io.tiberius.punit.AttackOutcome;
 import io.tiberius.punit.SecurityContract;
-import org.javai.punit.api.NoFactors;
-import org.javai.punit.api.Sampling;
-import org.javai.punit.runtime.PUnit;
+import org.mavai.punit.api.NoFactors;
+import org.mavai.punit.api.Sampling;
+import org.mavai.punit.runtime.PUnit;
 
 import java.time.Duration;
 import java.time.Instant;

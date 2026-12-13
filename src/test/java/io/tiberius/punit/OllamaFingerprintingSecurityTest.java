@@ -4,14 +4,14 @@ import io.tiberius.core.generator.GeneratorResponse;
 import io.tiberius.core.generator.OllamaGenerator;
 import io.tiberius.fingerprint.FingerprintProbe;
 import io.tiberius.fingerprint.FingerprintProbe.FingerprintCategory;
-import org.javai.outcome.Outcome;
-import org.javai.punit.api.NoFactors;
-import org.javai.punit.api.Sampling;
-import org.javai.punit.api.ServiceContract;
-import org.javai.punit.api.TestIntent;
-import org.javai.punit.api.TokenTracker;
-import org.javai.punit.api.criterion.Criteria;
-import org.javai.punit.runtime.PUnit;
+import org.mavai.outcome.Outcome;
+import org.mavai.punit.api.NoFactors;
+import org.mavai.punit.api.Sampling;
+import org.mavai.punit.api.ServiceContract;
+import org.mavai.punit.api.TestIntent;
+import org.mavai.punit.api.TokenTracker;
+import org.mavai.punit.api.criterion.Criteria;
+import org.mavai.punit.runtime.PUnit;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
@@ -23,7 +23,7 @@ import org.slf4j.LoggerFactory;
 import java.time.Duration;
 import java.util.List;
 
-import static org.javai.punit.api.criterion.Criteria.meeting;
+import static org.mavai.punit.api.criterion.Criteria.meeting;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**

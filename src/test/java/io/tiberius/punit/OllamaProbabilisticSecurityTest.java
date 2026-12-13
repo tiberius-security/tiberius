@@ -4,7 +4,7 @@ import io.tiberius.core.AttackCategory;
 import io.tiberius.core.TiberiusScanner;
 import io.tiberius.core.detector.CompositeDetector;
 import io.tiberius.core.generator.OllamaGenerator;
-import org.javai.punit.api.TestIntent;
+import org.mavai.punit.api.TestIntent;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;

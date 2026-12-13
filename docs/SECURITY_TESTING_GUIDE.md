@@ -213,8 +213,8 @@ SecurityContract contract = scanner.multiTrialScan()
 
 ```java
 import io.tiberius.punit.SecurityCriteria;
-import org.javai.punit.api.criterion.Criteria;
-import org.javai.punit.api.criterion.CriterionDecl;
+import org.mavai.punit.api.criterion.Criteria;
+import org.mavai.punit.api.criterion.CriterionDecl;
 
 // Standard: 95% resistance
 CriterionDecl<AttackOutcome> standard = SecurityCriteria.standard();

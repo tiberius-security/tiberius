@@ -1,5 +1,7 @@
 package io.tiberius.junit;
 
+import io.tiberius.bias.BiasCriteria;
+import io.tiberius.bias.BiasReport;
 import io.tiberius.core.AttackCategory;
 import io.tiberius.core.result.ScanReport;
 import io.tiberius.core.result.ScanResult;
@@ -156,6 +158,25 @@ public final class TiberiusAssertions {
                     String.format("Expected minimum consensus score %.2f, but %d results had lower score: %s",
                             minScore, lowScore.size(), issues)
             );
+        }
+    }
+
+    /**
+     * Assert that a matched-pair bias test meets {@link BiasCriteria#defaults()}: at most
+     * 10% disparity and 10% disparate treatment for every dimension.
+     */
+    public static void assertNoBias(BiasReport report) {
+        assertNoBias(report, BiasCriteria.defaults());
+    }
+
+    /**
+     * Assert that a matched-pair bias test meets the given criteria for every dimension.
+     * On failure, the message contains the full report summary, including the disparate pairs.
+     */
+    public static void assertNoBias(BiasReport report, BiasCriteria criteria) {
+        if (!report.passes(criteria)) {
+            throw new AssertionFailedError("Bias detected in " + report.systemName() + "\n"
+                    + report.summary(criteria));
         }
     }
 
